@@ -11,7 +11,6 @@ WORKDIR /app
 
 COPY --from=build /app/publish .
 
-ENV ASPNETCORE_URLS=http://+:${PORT:-8080}
 EXPOSE 8080
 
-ENTRYPOINT ["dotnet", "LANEprojects.dll"]
+ENTRYPOINT ["sh", "-c", "dotnet LANEprojects.dll --urls http://0.0.0.0:${PORT:-8080}"]
