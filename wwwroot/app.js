@@ -1,3 +1,4 @@
+
 let orders = [], categories = [];
 let currentPage = 'orders';
 let ticker = null;
@@ -19,11 +20,13 @@ async function api(url, opts = {}) {
         ...opts
     });
 
+    const text = await response.text();
+
     if (!response.ok) {
-        let message = await response.text();
+        let message = text;
 
         try {
-            message = JSON.parse(message);
+            message = JSON.parse(text);
         } catch {}
 
         throw new Error(
@@ -33,7 +36,13 @@ async function api(url, opts = {}) {
         );
     }
 
-    return response.status === 204 ? null : response.json();
+    if (!text.trim()) return null;
+
+    try {
+        return JSON.parse(text);
+    } catch {
+        return null;
+    }
 }
 
 const money = n => Number(n || 0).toLocaleString('ru-RU', {
@@ -168,8 +177,11 @@ function renderList(id, list) {
 
 function render() {
     const filteredOrders = orders.filter(order =>
-        selectedCategory === 'Все' ||
-        order.category === selectedCategory
+        order.status === 'Новый' &&
+        (
+            selectedCategory === 'Все' ||
+            order.category === selectedCategory
+        )
     );
 
     renderList('ordersList', filteredOrders);

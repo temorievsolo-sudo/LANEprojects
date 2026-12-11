@@ -183,11 +183,17 @@ app.MapDelete("/api/orders/{id}", (string id) =>
     var removed = orders.RemoveAll(x => x.Id == id);
 
     if (removed == 0)
-        return Results.NotFound();
+    {
+        return Results.NotFound(new
+        {
+            success = false,
+            message = "Заказ не найден."
+        });
+    }
 
     Save(ordersPath, orders);
 
-    return Results.Ok();
+    return Results.NoContent();
 });
 
 // КАТЕГОРИИ
