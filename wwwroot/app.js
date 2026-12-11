@@ -1,7 +1,4 @@
-let orders = [];
-let categories = [];
-let invoices = [];
-let payments = [];
+let orders = [], categories = [];
 let currentPage = 'orders';
 let ticker = null;
 let selectedCategory = 'Все';
@@ -17,52 +14,45 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({
 }[c]));
 
 async function api(url, opts = {}) {
-    const r = await fetch(url, {
+    const response = await fetch(url, {
         headers: { 'Content-Type': 'application/json' },
         ...opts
     });
 
-    if (!r.ok) {
-        let msg = await r.text();
-        try { msg = JSON.parse(msg); } catch {}
-        throw new Error(typeof msg === 'string' ? msg : JSON.stringify(msg));
+    if (!response.ok) {
+        let message = await response.text();
+
+        try {
+            message = JSON.parse(message);
+        } catch {}
+
+        throw new Error(
+            typeof message === 'string'
+                ? message
+                : JSON.stringify(message)
+        );
     }
 
-    return r.status === 204 ? null : r.json();
+    return response.status === 204 ? null : response.json();
 }
 
-const money = n =>
-    Number(n || 0).toLocaleString('ru-RU', {
-        minimumFractionDigits: 2,
-        maximumFractionDigits: 2
-    }) + ' ₽';
+const money = n => Number(n || 0).toLocaleString('ru-RU', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2
+}) + ' ₽';
 
-const date = s => s ? new Date(s).toLocaleString('ru-RU') : '—';
-
-function shortDate(s) {
-    return s ? s.split('T')[0] : '—';
-}
+const date = s => s
+    ? new Date(s).toLocaleString('ru-RU')
+    : '—';
 
 async function load() {
-    orders = await api('/api/orders');
+    const [ordersData, categoriesData] = await Promise.all([
+        api('/api/orders'),
+        api('/api/categories')
+    ]);
 
-    try {
-        categories = await api('/api/categories');
-    } catch {
-        categories = [];
-    }
-
-    try {
-        invoices = await api('/api/invoices');
-    } catch {
-        invoices = [];
-    }
-
-    try {
-        payments = await api('/api/payments');
-    } catch {
-        payments = [];
-    }
+    orders = Array.isArray(ordersData) ? ordersData : [];
+    categories = Array.isArray(categoriesData) ? categoriesData : [];
 
     render();
     fillCategories();
@@ -71,16 +61,22 @@ async function load() {
 function showPage(name) {
     currentPage = name;
 
-    document.querySelectorAll('.page').forEach(x =>
-        x.classList.add('hidden')
-    );
+    document.querySelectorAll('.page').forEach(page => {
+        page.classList.add('hidden');
+    });
 
     const page = $('page-' + name);
-    if (page) page.classList.remove('hidden');
 
-    document.querySelectorAll('.nav').forEach(x =>
-        x.classList.toggle('active', x.dataset.page === name)
-    );
+    if (page) {
+        page.classList.remove('hidden');
+    }
+
+    document.querySelectorAll('.nav').forEach(button => {
+        button.classList.toggle(
+            'active',
+            button.dataset.page === name
+        );
+    });
 
     render();
 }
@@ -90,100 +86,73 @@ function toggleMenu() {
 }
 
 function closeModal(id) {
-    const modal = $(id);
-    if (modal) modal.classList.add('hidden');
+    $(id).classList.add('hidden');
 }
 
 function fillCategories() {
-    const s = $('category');
-    if (!s) return;
-
-    s.innerHTML =
+    $('category').innerHTML =
         '<option value="">Без категории</option>' +
-        categories.map(c =>
-            `<option value="${esc(c)}">${esc(c)}</option>`
-        ).join('');
-}
-
-function fillInvoiceOrders(selected = '') {
-    const select = $('invoiceOrder');
-    if (!select) return;
-
-    if (!orders.length) {
-        select.innerHTML = '<option value="">Нет доступных заказов</option>';
-        return;
-    }
-
-    select.innerHTML =
-        '<option value="">Выберите заказ</option>' +
-        orders.map(o => `
-            <option value="${esc(o.id)}"
-                ${String(o.id) === String(selected) ? 'selected' : ''}>
-                ${esc(o.title)} — ${esc(o.customer)} (${money(o.price)})
+        categories.map(category => `
+            <option value="${esc(category)}">
+                ${esc(category)}
             </option>
         `).join('');
-
-    select.onchange = updateInvoiceAmount;
-}
-
-function updateInvoiceAmount() {
-    const select = $('invoiceOrder');
-    if (!select) return;
-
-    const selectedId = select.value;
-    const order = orders.find(o => String(o.id) === String(selectedId));
-
-    if (!order) {
-        $('invoiceAmount').value = '';
-        return;
-    }
-
-    $('invoiceAmount').value = order.price ?? 0;
-
-    if (!$('invoiceNote').value) {
-        $('invoiceNote').value = order.title || '';
-    }
 }
 
 function formatTime(seconds) {
     seconds = Math.max(0, seconds || 0);
 
-    const h = Math.floor(seconds / 3600);
-    const m = Math.floor(seconds % 3600 / 60);
-    const s = seconds % 60;
+    const hours = Math.floor(seconds / 3600);
+    const minutes = Math.floor(seconds % 3600 / 60);
+    const secs = seconds % 60;
 
-    return [h, m, s].map(x =>
-        String(x).padStart(2, '0')
-    ).join(':');
+    return [hours, minutes, secs]
+        .map(value => String(value).padStart(2, '0'))
+        .join(':');
 }
 
-function elapsed(o) {
-    return (o.elapsedSeconds || 0) +
-        (o.startedAt
-            ? Math.max(0, Math.floor(
-                (Date.now() - new Date(o.startedAt).getTime()) / 1000
-            ))
+function elapsed(order) {
+    return (order.elapsedSeconds || 0) +
+        (order.startedAt
+            ? Math.max(
+                0,
+                Math.floor(
+                    (Date.now() - new Date(order.startedAt).getTime()) / 1000
+                )
+            )
             : 0);
 }
 
-function orderRow(o) {
+function orderRow(order) {
     return `
         <div class="order-row">
             <div class="order-main">
-                <div class="order-title">${esc(o.title)}</div>
+                <div class="order-title">
+                    ${esc(order.title)}
+                </div>
+
                 <div class="order-meta">
-                    ${esc(o.customer)} ·
-                    ${esc(o.category || 'Без категории')} ·
-                    срок: ${esc(o.deadline || 'не указан')}
+                    ${esc(order.customer)} ·
+                    ${esc(order.category || 'Без категории')} ·
+                    срок: ${esc(order.deadline || 'не указан')}
                 </div>
             </div>
-            <div class="order-price">${money(o.price)}</div>
-            <div class="status">${esc(o.status)}</div>
-            ${o.status === 'Активный'
-                ? `<div class="time">${formatTime(elapsed(o))}</div>`
-                : ''}
+
+            <div class="order-price">
+                ${money(order.price)}
+            </div>
+
+            <div class="status">
+                ${esc(order.status)}
+            </div>
+
+            ${order.status === 'Активный'
+                ? `<div class="time">${formatTime(elapsed(order))}</div>`
+                : ''
+            }
+
             <div class="actions">
-                <button class="small" onclick="details('${o.id}')">
+                <button class="small" onclick="details('${order.id}')">
                     Открыть
                 </button>
             </div>
@@ -192,54 +161,43 @@ function orderRow(o) {
 }
 
 function renderList(id, list) {
-    const element = $(id);
-    if (!element) return;
-
-    element.innerHTML = list.length
+    $(id).innerHTML = list.length
         ? list.map(orderRow).join('')
         : '<div class="empty">Пока здесь ничего нет.</div>';
 }
 
 function render() {
-    renderList(
-        'ordersList',
-        orders.filter(o =>
-            o.status === 'Новый' &&
-            (selectedCategory === 'Все' || o.category === selectedCategory)
-        )
+    const filteredOrders = orders.filter(order =>
+        selectedCategory === 'Все' ||
+        order.category === selectedCategory
     );
+
+    renderList('ordersList', filteredOrders);
 
     renderList(
         'activeList',
-        orders.filter(o => o.status === 'Активный')
+        orders.filter(order => order.status === 'Активный')
     );
 
     renderList(
         'doneList',
-        orders.filter(o => o.status === 'Завершённый')
+        orders.filter(order => order.status === 'Завершённый')
     );
 
-    const manageList = $('manageList');
-
-    if (manageList) {
-        manageList.innerHTML = orders.length
-            ? orders.map(orderRow).join('')
-            : '<div class="empty">Заказов пока нет.</div>';
-    }
+    $('manageList').innerHTML = orders.length
+        ? orders.map(orderRow).join('')
+        : '<div class="empty">Заказов пока нет.</div>';
 
     renderCategories();
     renderCategoryFilters();
-    renderInvoices();
 }
 
 function renderCategoryFilters() {
-    const element = $('categoryFilters');
-    if (!element) return;
-
     const names = ['Все', ...categories];
 
-    element.innerHTML = names.map(name => `
-        <button class="category-filter ${selectedCategory === name ? 'selected' : ''}"
+    $('categoryFilters').innerHTML = names.map(name => `
+        <button
+            class="category-filter ${selectedCategory === name ? 'selected' : ''}"
             onclick="selectCategory('${esc(name)}')">
             ${esc(name)}
         </button>
@@ -252,15 +210,14 @@ function selectCategory(name) {
 }
 
 function renderCategories() {
-    const element = $('categoriesList');
-    if (!element) return;
-
-    element.innerHTML = categories.length
-        ? categories.map(c => `
+    $('categoriesList').innerHTML = categories.length
+        ? categories.map(category => `
             <div class="category-row">
-                <span>${esc(c)}</span>
-                <button class="small"
-                    onclick="deleteCategory('${encodeURIComponent(c)}')">
+                <span>${esc(category)}</span>
+
+                <button
+                    class="small"
+                    onclick="deleteCategory('${encodeURIComponent(category)}')">
                     Удалить
                 </button>
             </div>
@@ -268,139 +225,23 @@ function renderCategories() {
         : '<div class="empty">Категорий пока нет. Добавьте первую категорию выше.</div>';
 }
 
-function statusClass(s) {
-    return s === 'Оплачен'
-        ? 'success'
-        : s === 'Ошибка оплаты'
-            ? 'failed'
-            : 'pending';
-}
-
-function renderInvoices() {
-    const summary = $('invoiceSummary');
-    const invoiceList = $('invoiceList');
-    const paymentList = $('paymentList');
-
-    const paid = invoices
-        .filter(i => i.status === 'Оплачен')
-        .reduce((a, i) => a + Number(i.amount), 0);
-
-    const waiting = invoices
-        .filter(i => i.status === 'Ожидает оплаты')
-        .reduce((a, i) => a + Number(i.amount), 0);
-
-    if (summary) {
-        summary.innerHTML = `
-            <div class="summary-card">
-                <span>Всего счетов</span>
-                <b>${invoices.length}</b>
-            </div>
-            <div class="summary-card">
-                <span>Оплачено</span>
-                <b>${money(paid)}</b>
-            </div>
-            <div class="summary-card">
-                <span>Ожидает оплаты</span>
-                <b>${money(waiting)}</b>
-            </div>
-        `;
-    }
-
-    if (invoiceList) {
-        invoiceList.innerHTML = invoices.length
-            ? invoices.map(i => {
-                const o = orders.find(x =>
-                    String(x.id) === String(i.orderId)
-                );
-
-                return `
-                    <article class="invoice-card">
-                        <div class="invoice-info">
-                            <div class="invoice-number">${esc(i.number)}</div>
-                            <h3>${esc(o?.title || 'Заказ удалён')}</h3>
-                            <div class="order-meta">
-                                ${esc(o?.customer || '')} ·
-                                ${esc(i.note || 'Без назначения')} ·
-                                создан ${date(i.createdAt)}
-                            </div>
-                            <div class="order-meta">
-                                Срок оплаты: ${esc(i.dueDate || 'не указан')}
-                            </div>
-                        </div>
-
-                        <div class="invoice-side">
-                            <b class="invoice-amount">${money(i.amount)}</b>
-                            <span class="payment-status ${statusClass(i.status)}">
-                                ${esc(i.status)}
-                            </span>
-                        </div>
-
-                        <div class="invoice-buttons">
-                            <button class="small"
-                                onclick="openInvoiceDetails('${i.id}')">
-                                Открыть счёт
-                            </button>
-
-                            ${i.status !== 'Оплачен' ? `
-                                <button class="small"
-                                    onclick="simulatePayment('${i.id}', true)">
-                                    Имитировать успешную оплату
-                                </button>
-
-                                <button class="small danger-button"
-                                    onclick="simulatePayment('${i.id}', false)">
-                                    Имитировать ошибку
-                                </button>
-                            ` : ''}
-
-                            <button class="small"
-                                onclick="deleteInvoice('${i.id}')">
-                                Удалить
-                            </button>
-                        </div>
-                    </article>
-                `;
-            }).join('')
-            : '<div class="empty">Счетов пока нет. Создайте первый счёт.</div>';
-    }
-
-    if (paymentList) {
-        paymentList.innerHTML = payments.length
-            ? payments.map(p => `
-                <div class="payment-row">
-                    <div>
-                        <b>${esc(p.invoiceNumber)}</b>
-                        <div class="order-meta">
-                            ${date(p.createdAt)} · ${esc(p.message)}
-                        </div>
-                    </div>
-                    <b>${money(p.amount)}</b>
-                    <span class="payment-status ${p.status === 'Успешно' ? 'success' : 'failed'}">
-                        ${esc(p.status)}
-                    </span>
-                </div>
-            `).join('')
-            : '<div class="empty">Платежей пока нет.</div>';
-    }
-}
-
-function openOrder(o = null) {
+function openOrder(order = null) {
     $('orderModalTitle').textContent =
-        o ? 'Редактировать заказ' : 'Новый заказ';
+        order ? 'Редактировать заказ' : 'Новый заказ';
 
-    $('orderId').value = o?.id || '';
-    $('customer').value = o?.customer || '';
-    $('title').value = o?.title || '';
-    $('category').value = o?.category || '';
-    $('price').value = o?.price ?? '';
-    $('deadline').value = o?.deadline || '';
-    $('description').value = o?.description || '';
+    $('orderId').value = order?.id || '';
+    $('customer').value = order?.customer || '';
+    $('title').value = order?.title || '';
+    $('category').value = order?.category || '';
+    $('price').value = order?.price ?? '';
+    $('deadline').value = order?.deadline || '';
+    $('description').value = order?.description || '';
 
     $('orderModal').classList.remove('hidden');
 }
 
-async function saveOrder(e) {
-    e.preventDefault();
+async function saveOrder(event) {
+    event.preventDefault();
 
     try {
         const id = $('orderId').value;
@@ -414,110 +255,103 @@ async function saveOrder(e) {
             description: $('description').value
         };
 
-        await api(id ? '/api/orders/' + id : '/api/orders', {
-            method: id ? 'PUT' : 'POST',
-            body: JSON.stringify(data)
-        });
+        await api(
+            id ? '/api/orders/' + id : '/api/orders',
+            {
+                method: id ? 'PUT' : 'POST',
+                body: JSON.stringify(data)
+            }
+        );
 
         closeModal('orderModal');
         await load();
-    } catch (e) {
-        alert('Не удалось сохранить заказ: ' + e.message);
+
+    } catch (error) {
+        alert('Не удалось сохранить заказ: ' + error.message);
     }
 }
 
 function details(id) {
-    const o = orders.find(x => String(x.id) === String(id));
-    if (!o) return;
+    const order = orders.find(item => item.id === id);
 
-    const related = invoices.filter(i =>
-        String(i.orderId) === String(id)
-    );
+    if (!order) return;
 
-    const history = o.history || [{
-        status: o.status,
-        at: o.createdAt,
+    const history = order.history || [{
+        status: order.status,
+        at: order.createdAt,
         note: 'Заказ создан'
     }];
 
     $('detailContent').innerHTML = `
         <div class="detail-hero">
             <div class="eyebrow">
-                ЗАКАЗ #${esc(String(o.id).slice(0, 8).toUpperCase())}
+                ЗАКАЗ #${esc(order.id.slice(0, 8).toUpperCase())}
             </div>
-            <h2>${esc(o.title)}</h2>
-            <span class="detail-status">${esc(o.status)}</span>
+
+            <h2>${esc(order.title)}</h2>
+
+            <span class="detail-status">
+                ${esc(order.status)}
+            </span>
         </div>
 
         <div class="detail-grid">
             <div class="detail-line">
                 <div class="detail-label">ЗАКАЗЧИК</div>
-                <b>${esc(o.customer)}</b>
+                <b>${esc(order.customer)}</b>
             </div>
 
             <div class="detail-line">
                 <div class="detail-label">КАТЕГОРИЯ</div>
-                ${esc(o.category || 'Без категории')}
+                ${esc(order.category || 'Без категории')}
             </div>
 
             <div class="detail-line">
                 <div class="detail-label">СТОИМОСТЬ</div>
-                <b>${money(o.price)}</b>
+                <b>${money(order.price)}</b>
             </div>
 
             <div class="detail-line">
                 <div class="detail-label">СРОК ВЫПОЛНЕНИЯ</div>
-                ${esc(o.deadline || 'Не указан')}
+                ${esc(order.deadline || 'Не указан')}
             </div>
 
             <div class="detail-line">
                 <div class="detail-label">ДАТА СОЗДАНИЯ</div>
-                ${date(o.createdAt)}
+                ${date(order.createdAt)}
             </div>
 
-            ${o.status === 'Активный' ? `
+            ${order.status === 'Активный' ? `
                 <div class="detail-line">
                     <div class="detail-label">ВРЕМЯ В РАБОТЕ</div>
-                    <b class="time">${formatTime(elapsed(o))}</b>
+                    <b class="time">${formatTime(elapsed(order))}</b>
                 </div>
             ` : ''}
         </div>
 
         <div class="detail-description">
             <div class="detail-label">ОПИСАНИЕ ЗАДАЧИ</div>
-            <p>${esc(o.description || 'Заказчик не добавил описание.')}</p>
+            <p>
+                ${esc(order.description || 'Заказчик не добавил описание.')}
+            </p>
         </div>
 
-        <div class="section-caption">История заказа</div>
+        <div class="section-caption">
+            История заказа
+        </div>
 
         <div class="timeline">
-            ${history.slice().reverse().map(h => `
+            ${history.slice().reverse().map(item => `
                 <div class="timeline-item">
-                    <b>${esc(h.status)}</b>
-                    <span>${date(h.at)}</span>
-                    <small>${esc(h.note || '')}</small>
+                    <b>${esc(item.status)}</b>
+                    <span>${date(item.at)}</span>
+                    <small>${esc(item.note || '')}</small>
                 </div>
             `).join('')}
         </div>
 
-        <div class="section-caption">Счета по заказу</div>
-
-        <div>
-            ${related.length
-                ? related.map(i => `
-                    <div class="related-invoice">
-                        <span>${esc(i.number)} · ${money(i.amount)}</span>
-                        <span class="payment-status ${statusClass(i.status)}">
-                            ${esc(i.status)}
-                        </span>
-                    </div>
-                `).join('')
-                : '<div class="order-meta">Счета ещё не создавались.</div>'
-            }
-        </div>
-
         <div class="detail-actions">
-            ${o.status === 'Новый' ? `
+            ${order.status === 'Новый' ? `
                 <button class="primary"
                     onclick="setStatus('${id}', 'Активный')">
                     Взять в работу
@@ -529,17 +363,20 @@ function details(id) {
                 </button>
             ` : ''}
 
-            ${o.status === 'Активный' ? `
+            ${order.status === 'Активный' ? `
                 <button class="primary"
                     onclick="setStatus('${id}', 'Завершённый')">
                     Завершить заказ
                 </button>
             ` : ''}
 
-            ${related.length
-                ? `<button class="small" onclick="showPage('invoices')">Перейти к счетам</button>`
-                : `<button class="small" onclick="createInvoiceFor('${id}')">Создать счёт</button>`
-            }
+            ${order.status === 'Отклонённый' ||
+              order.status === 'Завершённый' ? `
+                <button class="small"
+                    onclick="setStatus('${id}', 'Новый')">
+                    Вернуть в новые
+                </button>
+            ` : ''}
 
             <button class="small" onclick="editOrder('${id}')">
                 Редактировать
@@ -556,77 +393,46 @@ function details(id) {
 }
 
 function editOrder(id) {
-    const o = orders.find(x => String(x.id) === String(id));
+    const order = orders.find(item => item.id === id);
+
     closeModal('detailModal');
-    openOrder(o);
+    openOrder(order);
 }
 
 async function setStatus(id, status) {
     try {
-        const result = await api(`/api/orders/${id}/status`, {
+        await api(`/api/orders/${id}/status`, {
             method: 'POST',
             body: JSON.stringify({ status })
         });
 
         closeModal('detailModal');
         await load();
+        details(id);
 
-        if (status === 'Завершённый') {
-            let invoice = invoices.find(i =>
-                String(i.orderId) === String(id)
-            );
-
-            if (!invoice && result?.invoice) {
-                invoice = result.invoice;
-            }
-
-            if (!invoice) {
-                try {
-                    const created = await api('/api/invoices', {
-                        method: 'POST',
-                        body: JSON.stringify({
-                            orderId: id,
-                            amount: Number(orders.find(o =>
-                                String(o.id) === String(id)
-                            )?.price || 0),
-                            dueDate: '',
-                            note: 'Оплата завершённого заказа'
-                        })
-                    });
-
-                    if (created) invoice = created;
-                    await load();
-                } catch (e) {
-                    alert('Заказ завершён, но счёт автоматически создать не удалось: ' + e.message);
-                    details(id);
-                    return;
-                }
-            }
-
-            alert('Заказ завершён. Счёт создан.');
-            showPage('invoices');
-        } else {
-            details(id);
-        }
-    } catch (e) {
-        alert('Не удалось изменить статус заказа: ' + e.message);
+    } catch (error) {
+        alert('Не удалось изменить статус заказа: ' + error.message);
     }
 }
 
 async function removeOrder(id) {
-    if (!confirm('Удалить заказ? Связанные счета сохранятся в истории.')) return;
+    if (!confirm('Удалить заказ?')) return;
 
     try {
-        await api('/api/orders/' + id, { method: 'DELETE' });
+        await api('/api/orders/' + id, {
+            method: 'DELETE'
+        });
+
         closeModal('detailModal');
         await load();
-    } catch (e) {
-        alert(e.message);
+
+    } catch (error) {
+        alert('Не удалось удалить заказ: ' + error.message);
     }
 }
 
-async function addCategory(e) {
-    e.preventDefault();
+async function addCategory(event) {
+    event.preventDefault();
 
     try {
         await api('/api/categories', {
@@ -637,9 +443,11 @@ async function addCategory(e) {
         });
 
         $('categoryName').value = '';
+
         await load();
-    } catch (e) {
-        alert(e.message);
+
+    } catch (error) {
+        alert(error.message);
     }
 }
 
@@ -649,213 +457,23 @@ async function deleteCategory(name) {
             method: 'DELETE'
         });
 
-        await load();
-    } catch (e) {
-        alert(e.message);
-    }
-}
-
-function openInvoiceDetails(id) {
-    const i = invoices.find(x => String(x.id) === String(id));
-    if (!i) return;
-
-    const o = orders.find(x =>
-        String(x.id) === String(i.orderId)
-    );
-
-    $('invoiceViewContent').innerHTML = `
-        <div class="invoice-document">
-            <div class="invoice-doc-top">
-                <div>
-                    <div class="invoice-doc-brand">
-                        LANEprojects<span>.</span>
-                    </div>
-                    <div class="invoice-doc-subtitle">
-                        Сервис управления проектами
-                    </div>
-                </div>
-
-                <div class="invoice-doc-number">
-                    <span>СЧЁТ НА ОПЛАТУ</span>
-                    <b>${esc(i.number)}</b>
-                    <small>от ${date(i.createdAt)}</small>
-                </div>
-            </div>
-
-            <div class="invoice-doc-status">
-                <span>Статус счёта</span>
-                <b class="payment-status ${statusClass(i.status)}">
-                    ${esc(i.status)}
-                </b>
-            </div>
-
-            <div class="invoice-doc-parties">
-                <div>
-                    <span>ИСПОЛНИТЕЛЬ</span>
-                    <b>LANEprojects</b>
-                    <small>Счёт сформирован администратором</small>
-                </div>
-
-                <div>
-                    <span>ЗАКАЗЧИК</span>
-                    <b>${esc(o?.customer || 'Заказ удалён')}</b>
-                    <small>Заказ: ${esc(o?.title || '—')}</small>
-                </div>
-            </div>
-
-            <div class="invoice-doc-table">
-                <div class="invoice-doc-table-head">
-                    <span>Наименование услуги</span>
-                    <span>Сумма</span>
-                </div>
-
-                <div class="invoice-doc-table-row">
-                    <div>
-                        <b>${esc(i.note || o?.title || 'Работы по заказу')}</b>
-                        <small>${esc(o?.description || 'Оплата работ по выбранному заказу.')}</small>
-                    </div>
-                    <b>${money(i.amount)}</b>
-                </div>
-            </div>
-
-            <div class="invoice-doc-total">
-                <span>Итого к оплате</span>
-                <b>${money(i.amount)}</b>
-            </div>
-
-            <div class="invoice-doc-bottom">
-                <div>
-                    <span>СРОК ОПЛАТЫ</span>
-                    <b>${esc(i.dueDate || 'Не установлен')}</b>
-                </div>
-
-                <div>
-                    <span>ДАТА ОПЛАТЫ</span>
-                    <b>${i.paidAt ? date(i.paidAt) : '—'}</b>
-                </div>
-            </div>
-
-            <div class="invoice-doc-note">
-                Документ сформирован внутри учебного проекта LANEprojects.
-                Оплата является демонстрационной, реальные денежные средства не списываются.
-            </div>
-        </div>
-    `;
-
-    $('invoiceViewModal').classList.remove('hidden');
-}
-
-function openInvoice(orderId = '') {
-    if (!orders.length) {
-        alert('Сначала создайте заказ.');
-        return;
-    }
-
-    fillInvoiceOrders(orderId);
-
-    $('invoiceAmount').value = '';
-    $('invoiceDue').value = '';
-    $('invoiceNote').value = '';
-
-    if (orderId) {
-        updateInvoiceAmount();
-    }
-
-    $('invoiceModal').classList.remove('hidden');
-}
-
-function createInvoiceFor(id) {
-    closeModal('detailModal');
-    openInvoice(id);
-}
-
-async function saveInvoice(e) {
-    e.preventDefault();
-
-    const orderId = $('invoiceOrder').value;
-    const order = orders.find(o => String(o.id) === String(orderId));
-
-    if (!orderId || !order) {
-        alert('Выберите заказ.');
-        return;
-    }
-
-    const existing = invoices.find(i =>
-        String(i.orderId) === String(orderId)
-    );
-
-    if (existing) {
-        alert('Для этого заказа уже существует счёт.');
-        return;
-    }
-
-    const amount = Number($('invoiceAmount').value);
-
-    if (!Number.isFinite(amount) || amount <= 0) {
-        alert('Укажите корректную сумму счёта.');
-        return;
-    }
-
-    try {
-        await api('/api/invoices', {
-            method: 'POST',
-            body: JSON.stringify({
-                orderId,
-                amount,
-                dueDate: $('invoiceDue').value,
-                note: $('invoiceNote').value || order.title
-            })
-        });
-
-        closeModal('invoiceModal');
-        await load();
-        showPage('invoices');
-    } catch (e) {
-        alert('Не удалось создать счёт: ' + e.message);
-    }
-}
-
-async function simulatePayment(id, success) {
-    const label = success
-        ? 'Провести тестовую оплату?'
-        : 'Сымитировать отклонение платежа?';
-
-    if (!confirm(label + ' Это демонстрация, деньги не списываются.')) {
-        return;
-    }
-
-    try {
-        await api(`/api/invoices/${id}/payment`, {
-            method: 'POST',
-            body: JSON.stringify({ success })
-        });
+        if (selectedCategory === decodeURIComponent(name)) {
+            selectedCategory = 'Все';
+        }
 
         await load();
-    } catch (e) {
-        alert(e.message);
+
+    } catch (error) {
+        alert('Не удалось удалить категорию: ' + error.message);
     }
 }
 
-async function deleteInvoice(id) {
-    if (!confirm('Удалить счёт? История платежей останется.')) return;
-
-    try {
-        await api('/api/invoices/' + id, {
-            method: 'DELETE'
-        });
-
-        await load();
-    } catch (e) {
-        alert(e.message);
-    }
-}
-
-load().catch(e => {
-    alert('Не удалось загрузить заказы: ' + e.message);
+load().catch(error => {
+    alert('Не удалось загрузить данные: ' + error.message);
 });
 
 ticker = setInterval(() => {
-    if (orders.some(o => o.status === 'Активный')) {
+    if (orders.some(order => order.status === 'Активный')) {
         render();
     }
 }, 1000);
