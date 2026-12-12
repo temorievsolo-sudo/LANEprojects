@@ -1,20 +1,20 @@
 [
   {
-    "id": "a60fea0eb5134ebc8716ee44c8d26481",
-    "customer": "zxc",
-    "title": "432",
+    "id": "2d8473f6eee341b58003931c893ef8cc",
+    "customer": "dsfa",
+    "title": "asdf",
     "category": "",
-    "price": 234,
+    "price": 123,
     "deadline": "",
-    "description": "234",
+    "description": "adfasdf",
     "status": "\u041D\u043E\u0432\u044B\u0439",
-    "createdAt": "2026-12-12T10:30:37.462922+00:00",
+    "createdAt": "2026-12-12T10:32:11.8168229+00:00",
     "startedAt": null,
     "elapsedSeconds": 0,
     "history": [
       {
         "status": "\u041D\u043E\u0432\u044B\u0439",
-        "at": "2026-12-12T10:30:37.4629942+00:00",
+        "at": "2026-12-12T10:32:11.8168258+00:00",
         "note": "\u0417\u0430\u043A\u0430\u0437 \u0441\u043E\u0437\u0434\u0430\u043D"
       }
     ]
