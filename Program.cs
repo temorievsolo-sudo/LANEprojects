@@ -1,5 +1,9 @@
 
+using System.Net;
+using System.Net.Http.Headers;
+using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -21,6 +25,19 @@ Directory.CreateDirectory(dataDir);
 var ordersPath = Path.Combine(dataDir, "orders.json");
 var categoriesPath = Path.Combine(dataDir, "categories.json");
 
+var owner = Environment.GetEnvironmentVariable("GH_OWNER");
+var repo = Environment.GetEnvironmentVariable("GH_REPO");
+var branch = Environment.GetEnvironmentVariable("GH_BRANCH") ?? "main";
+var token = Environment.GetEnvironmentVariable("GH_TOKEN");
+
+var useGitHub = !string.IsNullOrWhiteSpace(token);
+
+if (useGitHub &&
+    (string.IsNullOrWhiteSpace(owner) || string.IsNullOrWhiteSpace(repo)))
+{
+    throw new Exception("Не заданы GH_OWNER или GH_REPO.");
+}
+
 var jsonOptions = new JsonSerializerOptions
 {
     PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -28,39 +45,217 @@ var jsonOptions = new JsonSerializerOptions
     WriteIndented = true
 };
 
-List<T> Read<T>(string path)
-{
-    try
-    {
-        if (!File.Exists(path))
-            return new List<T>();
+using var http = new HttpClient();
 
-        return JsonSerializer.Deserialize<List<T>>(
-            File.ReadAllText(path), jsonOptions
-        ) ?? new List<T>();
-    }
-    catch
+http.DefaultRequestHeaders.UserAgent.ParseAdd("LANEprojects-App");
+http.DefaultRequestHeaders.Accept.Add(
+    new MediaTypeWithQualityHeaderValue("application/vnd.github+json")
+);
+
+if (useGitHub)
+{
+    http.DefaultRequestHeaders.Authorization =
+        new AuthenticationHeaderValue("Bearer", token);
+}
+
+string GitHubFileUrl(string path)
+{
+    return $"https://api.github.com/repos/{owner}/{repo}/contents/{path}";
+}
+
+async Task<(string? Content, string? Sha)> ReadGitHubFile(string path)
+{
+    using var response = await http.GetAsync(
+        GitHubFileUrl(path) + "?ref=" + Uri.EscapeDataString(branch)
+    );
+
+    if (response.StatusCode == HttpStatusCode.NotFound)
+        return (null, null);
+
+    var responseText = await response.Content.ReadAsStringAsync();
+
+    if (!response.IsSuccessStatusCode)
+        throw new Exception($"GitHub: {response.StatusCode}: {responseText}");
+
+    using var document = JsonDocument.Parse(responseText);
+
+    var content = document.RootElement.GetProperty("content").GetString() ?? "";
+    var sha = document.RootElement.GetProperty("sha").GetString();
+
+    content = content.Replace("\n", "").Replace("\r", "");
+
+    var decoded = Encoding.UTF8.GetString(
+        Convert.FromBase64String(content)
+    );
+
+    return (decoded, sha);
+}
+
+async Task SaveGitHubFile(string path, string content, string message)
+{
+    var current = await ReadGitHubFile(path);
+
+    var payload = new Dictionary<string, object?>
     {
-        return new List<T>();
+        ["message"] = message,
+        ["content"] = Convert.ToBase64String(
+            Encoding.UTF8.GetBytes(content)
+        ),
+        ["branch"] = branch
+    };
+
+    if (!string.IsNullOrWhiteSpace(current.Sha))
+        payload["sha"] = current.Sha;
+
+    var json = JsonSerializer.Serialize(payload);
+
+    using var response = await http.PutAsync(
+        GitHubFileUrl(path),
+        new StringContent(json, Encoding.UTF8, "application/json")
+    );
+
+    var responseText = await response.Content.ReadAsStringAsync();
+
+    if (!response.IsSuccessStatusCode)
+        throw new Exception($"GitHub: {response.StatusCode}: {responseText}");
+}
+
+async Task<string> ReadDataFile(string path)
+{
+    if (useGitHub)
+    {
+        var result = await ReadGitHubFile(path);
+        return result.Content ?? "[]";
+    }
+
+    return File.Exists(path)
+        ? await File.ReadAllTextAsync(path)
+        : "[]";
+}
+
+async Task SaveDataFile(string path, string content, string message)
+{
+    if (useGitHub)
+    {
+        var fileName = Path.GetFileName(path);
+        await SaveGitHubFile(fileName, content, message);
+    }
+    else
+    {
+        await File.WriteAllTextAsync(path, content);
     }
 }
 
-void Save<T>(string path, List<T> value)
+async Task<List<string>> ReadCategories()
 {
-    File.WriteAllText(path, JsonSerializer.Serialize(value, jsonOptions));
+    var content = await ReadDataFile(categoriesPath);
+
+    using var document = JsonDocument.Parse(content);
+
+    var result = new List<string>();
+
+    if (document.RootElement.ValueKind != JsonValueKind.Array)
+        return result;
+
+    foreach (var item in document.RootElement.EnumerateArray())
+    {
+        string? name = null;
+
+        if (item.ValueKind == JsonValueKind.String)
+        {
+            name = item.GetString();
+        }
+        else if (item.ValueKind == JsonValueKind.Object &&
+                 item.TryGetProperty("name", out var property))
+        {
+            name = property.GetString();
+        }
+
+        if (!string.IsNullOrWhiteSpace(name) &&
+            !result.Contains(name, StringComparer.OrdinalIgnoreCase))
+        {
+            result.Add(name);
+        }
+    }
+
+    return result;
 }
 
-List<Order> ReadOrders() => Read<Order>(ordersPath);
-List<string> ReadCategories() => Read<string>(categoriesPath);
+async Task<List<Order>> ReadOrders()
+{
+    var content = await ReadDataFile(ordersPath);
+
+    using var document = JsonDocument.Parse(content);
+
+    var result = new List<Order>();
+
+    if (document.RootElement.ValueKind != JsonValueKind.Array)
+        return result;
+
+    foreach (var item in document.RootElement.EnumerateArray())
+    {
+        var order = JsonSerializer.Deserialize<Order>(
+            item.GetRawText(),
+            jsonOptions
+        ) ?? new Order();
+
+        if (item.ValueKind == JsonValueKind.Object)
+        {
+            if (item.TryGetProperty("budget", out var budget) &&
+                order.Price == 0 &&
+                budget.TryGetDecimal(out var budgetValue))
+            {
+                order.Price = budgetValue;
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(order.Id))
+            order.Id = Guid.NewGuid().ToString("N");
+
+        if (string.IsNullOrWhiteSpace(order.Customer))
+            order.Customer = "Не указан";
+
+        order.History ??= new List<OrderHistory>();
+
+        if (order.CreatedAt == default)
+            order.CreatedAt = DateTime.Now;
+
+        result.Add(order);
+    }
+
+    return result;
+}
+
+async Task SaveOrders(List<Order> orders)
+{
+    var content = JsonSerializer.Serialize(orders, jsonOptions);
+
+    await SaveDataFile(
+        ordersPath,
+        content,
+        "Обновлены заказы LANEprojects"
+    );
+}
+
+async Task SaveCategories(List<string> categories)
+{
+    var content = JsonSerializer.Serialize(categories, jsonOptions);
+
+    await SaveDataFile(
+        categoriesPath,
+        content,
+        "Обновлены категории LANEprojects"
+    );
+}
 
 // ЗАКАЗЫ
 
-app.MapGet("/api/orders", () =>
+app.MapGet("/api/orders", async () =>
 {
-    return Results.Ok(ReadOrders());
+    return Results.Ok(await ReadOrders());
 });
 
-app.MapPost("/api/orders", (OrderInput input) =>
+app.MapPost("/api/orders", async (OrderInput input) =>
 {
     if (string.IsNullOrWhiteSpace(input.Customer) ||
         string.IsNullOrWhiteSpace(input.Title))
@@ -68,7 +263,7 @@ app.MapPost("/api/orders", (OrderInput input) =>
         return Results.BadRequest("Укажите заказчика и название заказа.");
     }
 
-    var orders = ReadOrders();
+    var orders = await ReadOrders();
 
     var order = new Order
     {
@@ -83,7 +278,7 @@ app.MapPost("/api/orders", (OrderInput input) =>
         CreatedAt = DateTime.Now,
         History = new List<OrderHistory>
         {
-            new OrderHistory
+            new()
             {
                 Status = "Новый",
                 At = DateTime.Now,
@@ -93,14 +288,14 @@ app.MapPost("/api/orders", (OrderInput input) =>
     };
 
     orders.Insert(0, order);
-    Save(ordersPath, orders);
+    await SaveOrders(orders);
 
     return Results.Ok(order);
 });
 
-app.MapPut("/api/orders/{id}", (string id, OrderInput input) =>
+app.MapPut("/api/orders/{id}", async (string id, OrderInput input) =>
 {
-    var orders = ReadOrders();
+    var orders = await ReadOrders();
     var order = orders.FirstOrDefault(x => x.Id == id);
 
     if (order == null)
@@ -119,12 +314,14 @@ app.MapPut("/api/orders/{id}", (string id, OrderInput input) =>
     order.Deadline = input.Deadline ?? "";
     order.Description = input.Description ?? "";
 
-    Save(ordersPath, orders);
+    await SaveOrders(orders);
 
     return Results.Ok(order);
 });
 
-app.MapPost("/api/orders/{id}/status", (string id, StatusInput input) =>
+app.MapPost("/api/orders/{id}/status", async (
+    string id,
+    StatusInput input) =>
 {
     var allowed = new[]
     {
@@ -137,7 +334,7 @@ app.MapPost("/api/orders/{id}/status", (string id, StatusInput input) =>
     if (!allowed.Contains(input.Status))
         return Results.BadRequest("Недопустимый статус.");
 
-    var orders = ReadOrders();
+    var orders = await ReadOrders();
     var order = orders.FirstOrDefault(x => x.Id == id);
 
     if (order == null)
@@ -172,14 +369,14 @@ app.MapPost("/api/orders/{id}/status", (string id, StatusInput input) =>
         Note = "Статус заказа изменён"
     });
 
-    Save(ordersPath, orders);
+    await SaveOrders(orders);
 
     return Results.Ok(order);
 });
 
-app.MapDelete("/api/orders/{id}", (string id) =>
+app.MapDelete("/api/orders/{id}", async (string id) =>
 {
-    var orders = ReadOrders();
+    var orders = await ReadOrders();
     var removed = orders.RemoveAll(x => x.Id == id);
 
     if (removed == 0)
@@ -191,59 +388,54 @@ app.MapDelete("/api/orders/{id}", (string id) =>
         });
     }
 
-    Save(ordersPath, orders);
+    await SaveOrders(orders);
 
     return Results.NoContent();
 });
 
 // КАТЕГОРИИ
 
-app.MapGet("/api/categories", () =>
+app.MapGet("/api/categories", async () =>
 {
-    return Results.Ok(ReadCategories());
+    return Results.Ok(await ReadCategories());
 });
 
-app.MapPost("/api/categories", (CategoryInput input) =>
+app.MapPost("/api/categories", async (CategoryInput input) =>
 {
     var name = (input.Name ?? "").Trim();
 
     if (name.Length == 0)
         return Results.BadRequest("Введите название категории.");
 
-    var categories = ReadCategories();
+    var categories = await ReadCategories();
 
-    if (!categories.Any(x =>
-        x.Equals(name, StringComparison.OrdinalIgnoreCase)))
-    {
+    if (!categories.Contains(name, StringComparer.OrdinalIgnoreCase))
         categories.Add(name);
-    }
 
-    Save(categoriesPath, categories);
+    await SaveCategories(categories);
 
     return Results.Ok(categories);
 });
 
-app.MapDelete("/api/categories/{name}", (string name) =>
+app.MapDelete("/api/categories/{name}", async (string name) =>
 {
-    var categories = ReadCategories();
+    var categories = await ReadCategories();
 
     categories.RemoveAll(x =>
         x.Equals(name, StringComparison.OrdinalIgnoreCase));
 
-    Save(categoriesPath, categories);
+    await SaveCategories(categories);
 
     return Results.Ok(categories);
 });
-
-// ЗАПУСК
 
 app.Run();
 
 // МОДЕЛИ
 
 record OrderInput(
-    string Customer,
-    string Title,
+    string? Customer,
+    string? Title,
     string? Category,
     decimal Price,
     string? Deadline,
