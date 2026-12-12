@@ -1,6 +1,6 @@
 [
   {
-    "id": "d279d24a558d4ad28833bedfbb59da07",
+    "id": "69e26dc4d13a4cae8c9460fa8619ea71",
     "customer": "\u043F\u0440\u043E\u0435\u043A\u04421",
     "title": "34",
     "category": "",
@@ -8,13 +8,13 @@
     "deadline": "",
     "description": "34\u0432\u0430",
     "status": "\u041D\u043E\u0432\u044B\u0439",
-    "createdAt": "2026-12-12T10:28:26.7545579+00:00",
+    "createdAt": "2026-12-12T10:28:27.8690375+00:00",
     "startedAt": null,
     "elapsedSeconds": 0,
     "history": [
       {
         "status": "\u041D\u043E\u0432\u044B\u0439",
-        "at": "2026-12-12T10:28:26.7546063+00:00",
+        "at": "2026-12-12T10:28:27.8690403+00:00",
         "note": "\u0417\u0430\u043A\u0430\u0437 \u0441\u043E\u0437\u0434\u0430\u043D"
       }
     ]
