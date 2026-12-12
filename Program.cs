@@ -160,11 +160,14 @@ async Task SaveGitHubFile(string path, string content, string message)
     throw new Exception("Не удалось сохранить файл в GitHub после 5 попыток.");
 }
 
+
 async Task<string> ReadDataFile(string path)
 {
     if (useGitHub)
     {
-        var result = await ReadGitHubFile(path);
+        var fileName = Path.GetFileName(path);
+        var result = await ReadGitHubFile(fileName);
+
         return result.Content ?? "[]";
     }
 
@@ -172,6 +175,7 @@ async Task<string> ReadDataFile(string path)
         ? await File.ReadAllTextAsync(path)
         : "[]";
 }
+
 
 async Task SaveDataFile(string path, string content, string message)
 {
