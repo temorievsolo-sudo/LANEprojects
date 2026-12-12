@@ -19,6 +19,31 @@ var app = builder.Build();
 app.UseDefaultFiles();
 app.UseStaticFiles();
 
+var writeLock = new SemaphoreSlim(1, 1);
+
+app.Use(async (context, next) =>
+{
+    var method = context.Request.Method;
+
+    if (method == "POST" || method == "PUT" || method == "DELETE")
+    {
+        await writeLock.WaitAsync();
+
+        try
+        {
+            await next();
+        }
+        finally
+        {
+            writeLock.Release();
+        }
+    }
+    else
+    {
+        await next();
+    }
+});
+
 var dataDir = app.Environment.ContentRootPath;
 Directory.CreateDirectory(dataDir);
 
@@ -93,31 +118,46 @@ async Task<(string? Content, string? Sha)> ReadGitHubFile(string path)
 
 async Task SaveGitHubFile(string path, string content, string message)
 {
-    var current = await ReadGitHubFile(path);
-
-    var payload = new Dictionary<string, object?>
+    for (var attempt = 1; attempt <= 5; attempt++)
     {
-        ["message"] = message,
-        ["content"] = Convert.ToBase64String(
-            Encoding.UTF8.GetBytes(content)
-        ),
-        ["branch"] = branch
-    };
+        var current = await ReadGitHubFile(path);
 
-    if (!string.IsNullOrWhiteSpace(current.Sha))
-        payload["sha"] = current.Sha;
+        var payload = new Dictionary<string, object?>
+        {
+            ["message"] = message,
+            ["content"] = Convert.ToBase64String(
+                Encoding.UTF8.GetBytes(content)
+            ),
+            ["branch"] = branch
+        };
 
-    var json = JsonSerializer.Serialize(payload);
+        if (!string.IsNullOrWhiteSpace(current.Sha))
+            payload["sha"] = current.Sha;
 
-    using var response = await http.PutAsync(
-        GitHubFileUrl(path),
-        new StringContent(json, Encoding.UTF8, "application/json")
-    );
+        var json = JsonSerializer.Serialize(payload);
 
-    var responseText = await response.Content.ReadAsStringAsync();
+        using var response = await http.PutAsync(
+            GitHubFileUrl(path),
+            new StringContent(json, Encoding.UTF8, "application/json")
+        );
 
-    if (!response.IsSuccessStatusCode)
-        throw new Exception($"GitHub: {response.StatusCode}: {responseText}");
+        var responseText = await response.Content.ReadAsStringAsync();
+
+        if (response.IsSuccessStatusCode)
+            return;
+
+        if (response.StatusCode == HttpStatusCode.Conflict && attempt < 5)
+        {
+            await Task.Delay(300 * attempt);
+            continue;
+        }
+
+        throw new Exception(
+            $"GitHub: {response.StatusCode}: {responseText}"
+        );
+    }
+
+    throw new Exception("Не удалось сохранить файл в GitHub после 5 попыток.");
 }
 
 async Task<string> ReadDataFile(string path)
