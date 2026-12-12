@@ -1,20 +1,20 @@
 [
   {
-    "id": "69e26dc4d13a4cae8c9460fa8619ea71",
-    "customer": "\u043F\u0440\u043E\u0435\u043A\u04421",
-    "title": "34",
+    "id": "a60fea0eb5134ebc8716ee44c8d26481",
+    "customer": "zxc",
+    "title": "432",
     "category": "",
-    "price": 213,
+    "price": 234,
     "deadline": "",
-    "description": "34\u0432\u0430",
+    "description": "234",
     "status": "\u041D\u043E\u0432\u044B\u0439",
-    "createdAt": "2026-12-12T10:28:27.8690375+00:00",
+    "createdAt": "2026-12-12T10:30:37.462922+00:00",
     "startedAt": null,
     "elapsedSeconds": 0,
     "history": [
       {
         "status": "\u041D\u043E\u0432\u044B\u0439",
-        "at": "2026-12-12T10:28:27.8690403+00:00",
+        "at": "2026-12-12T10:30:37.4629942+00:00",
         "note": "\u0417\u0430\u043A\u0430\u0437 \u0441\u043E\u0437\u0434\u0430\u043D"
       }
     ]
